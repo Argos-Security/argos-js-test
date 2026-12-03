@@ -94,6 +94,18 @@ async function start() {
     argosClient = await createArgosClient({
       apiKey,
       autoBlockOnBlock,
+      // Point the SDK at a local mock gateway for the reproducible demo.
+      baseURL: process.env.ARGOS_BASE_URL || undefined,
+      environmentId: process.env.ARGOS_ENVIRONMENT_ID || '',
+      // Lets the demo use X-Forwarded-For so each attack gets its own IP and
+      // is classified on its payload rather than an earlier auto-block.
+      trustedProxies:
+        process.env.ARGOS_TRUST_PROXY === '1'
+          ? ['127.0.0.1', '::1', '::ffff:127.0.0.1']
+          : [],
+      maxRetries: process.env.ARGOS_MAX_RETRIES
+        ? parseInt(process.env.ARGOS_MAX_RETRIES, 10)
+        : undefined,
     });
 
     const argosMiddleware = createExpressMiddleware(argosClient, {
