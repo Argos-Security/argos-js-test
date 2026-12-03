@@ -187,7 +187,7 @@ data/argos-demo.db        SQLite database (recreated by npm run demo)
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Copyright (C) 2026 Argos-Security <@argossecops.com>.
+MIT. See [LICENSE](LICENSE). Copyright (C) 2026 Argos-Security <contact@argossecops.com>.
 
 The demo is deliberately vulnerable and must not be deployed. It is published
 so the protection can be reproduced and inspected.
