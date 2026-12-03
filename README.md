@@ -1,356 +1,190 @@
-# Argos SDK Express Example & Quick Demo
+# Argos SDK Express Demo — Vulnerable vs Protected
 
-This repository is a live demonstration of the **Argos Security SDK** (`argos-sdk`) inside an Express.js application.
+A small Express + SQLite todo app that exists to show one thing:
 
-It includes intentionally vulnerable demo flows so you can compare the exact same application **without Argos** and **with Argos enabled**.
+> The same app, the same request, the same vulnerable code — with the Argos
+> SDK installed, the attack is stopped before the vulnerable handler runs.
 
-> ⚠️ This repository contains intentionally vulnerable code for local security testing and demonstration purposes only. Do not deploy the vulnerable mode to production.
+It is intentionally vulnerable. **Local demo only. Do not deploy it.**
 
 ---
 
-## ⚡ Quick Start
+## Reproducible one-command demo
 
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/Argos-Security/argos-js-test.git
-cd argos-js-test
-```
-
-### 2. Install dependencies
+Requirements: Node.js 20+, npm. No Argos account, API key or network access is
+needed for the default demo.
 
 ```bash
 npm install
+npm run demo
 ```
 
-That's all you need to run the vulnerable demo.
+`npm run demo` does two passes and asserts the result of each:
+
+1. **Vulnerable** (`DISABLE_ARGOS=true`) — SQL injection returns extra rows and
+   the XSS / traversal payloads are stored.
+2. **Protected** — the real `argos-sdk` Express middleware, pointed at a local
+   mock ingestion API, returns `403` for the same three attacks.
+
+### Actual output
+
+```text
+== resetting demo database
+
+== vulnerable mode (DISABLE_ARGOS=true), port 3201
+  PASS  normal search returns 200                      status=200
+  PASS  SQLi returns all rows (vulnerable)             rows=2
+  PASS  stored XSS accepted (vulnerable)               status=200
+  PASS  path traversal accepted (vulnerable)           status=200
+
+== protected mode (real argos-sdk → local mock), port 3202
+  PASS  normal search still returns 200                status=200
+  PASS  SQLi blocked                                   status=403
+  PASS  XSS blocked                                    status=403
+  PASS  path traversal blocked                         status=403
+
+== 8 passed, 0 failed
+```
+
+The script exits non-zero if any expectation changes, so it is usable in CI
+(`.github/workflows/demo.yml`).
+
+A protected request looks like this:
+
+```text
+$ curl -i "localhost:3202/api/todos/search?q=%27%20OR%201%3D1%20--%20"
+HTTP/1.1 403 Forbidden
+Content-Type: application/json; charset=utf-8
+
+{"error":"blocked","reason":"ingest_response"}
+```
 
 ---
 
-# 🧪 1. Run Without Argos
+## What the demo actually consists of
 
-Vulnerable mode does **not** require an Argos account or API key.
+| Piece | Role |
+|---|---|
+| `src/index.ts` | The Express app. Both modes use the same routes and the same vulnerable SQL query. |
+| `scripts/demo.sh` | Starts both modes, sends the attacks, asserts before/after. |
+| `scripts/mock-argos.mjs` | Local HTTP stand-in for the Argos **ingestion API**. The SDK sends it a v2 payload and it returns `ALLOW`/`BLOCK`. |
+| `argos-sdk` (npm) | The real published SDK, including its Express middleware. |
+
+The attacks:
+
+| Attack | Request | Without Argos | With Argos |
+|---|---|---|---|
+| SQL injection | `GET /api/todos/search?q=' OR 1=1 -- ` | 200, all rows | 403 |
+| Stored XSS payload | `POST /api/todos {"text":"<img src=x onerror=…>"}` | 200, stored | 403 |
+| Path traversal payload | `POST /api/todos {"text":"../../../etc/passwd"}` | 200, stored | 403 |
+
+The SQL injection is a **real** vulnerability: `src/index.ts` interpolates
+`req.query.q` into the query. The other two are payload-detection
+demonstrations (see below).
+
+---
+
+## Manual modes
+
+### Vulnerable
 
 ```bash
 npm run dev:vulnerable
+# http://localhost:3001
 ```
 
-The server should start on:
-
-```text
-http://localhost:3001
-```
-
-You should see:
-
-```text
-[Argos] Protection is DISABLED (Vulnerable mode)
-```
-
----
-
-# 🛡️ 2. Run With Argos Protection
-
-Create a `.env` file in the project root:
-
-```env
-ARGOS_API_KEY=YOUR_ARGOS_API_KEY
-```
-
-Then run:
+### Protected against the hosted service
 
 ```bash
+cp .env.example .env
+# set ARGOS_API_KEY (and ARGOS_ENVIRONMENT_ID if your environment needs it)
 npm run dev:protected
 ```
 
-You should see:
-
-```text
-[Argos] Protection is ENABLED (Protected mode)
-```
-
-Argos middleware is mounted before the API routes so malicious requests can be inspected and blocked before they reach vulnerable application code.
-
----
-
-# 🔥 Real SQL Injection Demo
-
-The demo uses SQLite and includes an **intentionally vulnerable search endpoint**:
-
-```http
-GET /api/todos/search?q=
-```
-
-The endpoint intentionally interpolates user input directly into a SQL query.
-
-This is insecure by design and exists only to demonstrate the difference between the application with and without Argos.
-
-## Normal request
+### Protected against the local mock
 
 ```bash
-curl -i "http://localhost:3001/api/todos/search?q=Learn"
-```
-
-This performs a normal search.
-
----
-
-## SQL Injection attack
-
-Run:
-
-```bash
-curl -i "http://localhost:3001/api/todos/search?q=%27%20OR%201%3D1%20--%20"
-```
-
-Decoded payload:
-
-```sql
-' OR 1=1 --
-```
-
-### Without Argos
-
-With:
-
-```bash
-npm run dev:vulnerable
-```
-
-the injected payload reaches the vulnerable SQL query and changes its behavior.
-
-Expected result:
-
-```text
-HTTP/1.1 200 OK
-```
-
-The response returns multiple Todo rows because the injected:
-
-```sql
-OR 1=1
-```
-
-makes the SQL condition true.
-
-### With Argos
-
-Stop the vulnerable server and run:
-
-```bash
+node scripts/mock-argos.mjs 3199
+ARGOS_API_KEY=demo-key \
+ARGOS_BASE_URL=http://127.0.0.1:3199 \
+ARGOS_ENVIRONMENT_ID=00000000-0000-0000-0000-000000000000 \
+ARGOS_TRUST_PROXY=1 \
 npm run dev:protected
 ```
 
-Send the **exact same request** again:
+---
 
-```bash
-curl -i "http://localhost:3001/api/todos/search?q=%27%20OR%201%3D1%20--%20"
-```
+## Configuration
 
-Expected result:
+| Variable | Meaning |
+|---|---|
+| `PORT` | HTTP port (default `3001`) |
+| `DISABLE_ARGOS=true` | Bypass the SDK entirely (vulnerable mode) |
+| `ARGOS_API_KEY` | Required in protected mode; any non-empty value works with the mock |
+| `ARGOS_BASE_URL` | SDK `baseURL`; point at the mock or a self-hosted gateway |
+| `ARGOS_ENVIRONMENT_ID` | SDK `environmentId`; sent in metadata |
+| `ARGOS_TRUST_PROXY=1` | Trust `X-Forwarded-For` from loopback (so each attack gets its own IP) |
+| `ARGOS_MODE` | `sync` (blocks inline) or `async` |
+| `AUTO_BLOCK_ON_DETECT` | `1`/`true` to auto-block the IP on `BLOCK` |
+| `ARGOS_MAX_RETRIES` | Retry count; the demo sets `0` |
+
+---
+
+## What this demo proves
+
+- With the SDK's Express middleware mounted before the routes, a request the
+  ingestion API marks `BLOCK` never reaches the vulnerable handler.
+- The SDK itself produces the `403`; the route is unchanged between modes.
+- The auto-block path is exercised: the protected log shows
+  `[Argos] Auto-blocked IP … after BLOCK verdict`.
+
+## What this demo does **not** demonstrate
+
+Be skeptical of the word "blocked" here:
+
+- **The mock is not the Argos detection engine.** `scripts/mock-argos.mjs`
+  classifies with a handful of regexes (`OR 1=1`, `<script`/`onerror=`, `../`).
+  It proves the integration and enforcement path, not the hosted service's
+  accuracy, false-positive rate or model quality.
+- **No hosted-service test is run by default.** That requires a real
+  `ARGOS_API_KEY` and network. The demo is offline by design.
+- **Only SQL injection is a real exploit.** The XSS payload is stored but the
+  script does not launch a browser to prove execution; the traversal payload
+  is never used as a filesystem path. Those rows demonstrate payload detection,
+  not exploitation.
+- **No authentication or authorization is present.** The demo has no users,
+  sessions, CSRF protection or rate limiting; it is not a production template.
+- **The published `argos-sdk` version used here (1.1.6) has gaps** observed
+  while building this demo:
+  - its request headers do not include `X-Environment-ID` (environment id goes
+    in metadata instead);
+  - a `BLOCK` response from the middleware has no `X-Argos-Verdict` header and
+    its reason is normalised to `ingest_response`;
+  - the npm tarball does not ship the `.d.ts` files its `package.json`
+    references, so consumers get no type declarations.
+
+  This repository does not modify the SDK; the mock accepts the SDK's actual
+  wire format.
+- **No container, TLS, reverse proxy or deployment story** is included.
+
+---
+
+## Layout
 
 ```text
-403 Forbidden
+src/index.ts              Express app + intentionally vulnerable SQL
+scripts/demo.sh           Before/after assertions
+scripts/mock-argos.mjs    Local ingestion-API stand-in
+public/index.html         Demo frontend
+data/argos-demo.db        SQLite database (recreated by npm run demo)
 ```
 
-Argos should detect the SQL injection attempt and block the request before it reaches the vulnerable route handler.
+## Safety / cleanup
 
-The event should also appear in the Argos dashboard with details such as:
+- Never expose this app beyond localhost.
+- `npm run demo` deletes and reseeds `data/argos-demo.db`.
+- Logs go to `/tmp/argos-{vulnerable,protected,mock}.log`.
 
-- Action: `BLOCK`
-- Attack type: SQL Injection
-- Endpoint: `/api/todos/search`
-- Request / payload details
+## License
 
----
-
-# 💥 Stored XSS Demo
-
-The Todo frontend intentionally renders Todo text in an unsafe way for demonstration purposes.
-
-Use this payload:
-
-```html
-<img src=x onerror=alert('XSS')>
-```
-
-Send it with:
-
-```bash
-curl -i -X POST http://localhost:3001/api/todos \
-  -H "Content-Type: application/json" \
-  -d '{"text":"<img src=x onerror=alert('\''XSS'\'')>"}'
-```
-
-## Without Argos
-
-Run:
-
-```bash
-npm run dev:vulnerable
-```
-
-The malicious Todo is accepted and stored in SQLite.
-
-When the vulnerable frontend renders the stored Todo, the injected JavaScript can execute.
-
-## With Argos
-
-Run:
-
-```bash
-npm run dev:protected
-```
-
-Send the same malicious request again.
-
-Expected result:
-
-```text
-403 Forbidden
-```
-
-Argos should detect and block the XSS payload before the request reaches the Todo creation handler.
-
----
-
-# 🧭 Path Traversal Payload Detection
-
-You can also test a common path traversal payload:
-
-```bash
-curl -i -X POST http://localhost:3001/api/todos \
-  -H "Content-Type: application/json" \
-  -d '{"text":"../../../etc/passwd"}'
-```
-
-In this Todo demo, the value is not used as an actual filesystem path, so this is a **payload-detection test**, not a real path traversal exploit.
-
-### Without Argos
-
-The application accepts the payload.
-
-### With Argos
-
-Argos should detect and block the malicious traversal pattern.
-
----
-
-# 🗄️ SQLite Storage
-
-The Todo application uses SQLite instead of an in-memory array.
-
-The local demo database is created automatically at:
-
-```text
-data/argos-demo.db
-```
-
-The application creates the `todos` table automatically when it starts.
-
-Normal Todo creation uses parameterized SQL queries.
-
-The SQL injection vulnerability is intentionally isolated to:
-
-```http
-GET /api/todos/search
-```
-
-so the SQLi demonstration remains explicit and easy to understand.
-
----
-
-# 🛠️ Add Argos to Your Own Express App
-
-Install the SDK:
-
-```bash
-npm install argos-sdk
-```
-
-Set your API key:
-
-```env
-ARGOS_API_KEY=YOUR_ARGOS_API_KEY
-```
-
-Then initialize Argos and mount the middleware **before your API routes**:
-
-```typescript
-import 'dotenv/config';
-import express from 'express';
-import {
-  createClient as createArgosClient,
-  createExpressMiddleware,
-} from 'argos-sdk';
-
-const app = express();
-
-app.use(express.json());
-
-const argosClient = await createArgosClient({
-  apiKey: process.env.ARGOS_API_KEY!,
-  autoBlockOnBlock: true,
-});
-
-const argosMiddleware = createExpressMiddleware(argosClient, {
-  mode: 'sync',
-  includeHeaders: true,
-  includeBody: true,
-  excludePaths: ['/health'],
-  checkBlocklist: true,
-});
-
-app.use(argosMiddleware);
-
-// Register your application routes after Argos middleware.
-app.get('/api/example', (req, res) => {
-  res.json({ ok: true });
-});
-
-app.listen(3001, () => {
-  console.log('Server running on http://localhost:3001');
-});
-```
-
----
-
-# ⚙️ Configuration Reference
-
-| Parameter | Type | Default | Environment Variable | Description |
-| :--- | :--- | :--- | :--- | :--- |
-| `apiKey` | `string` | **Required in protected mode** | `ARGOS_API_KEY` | Argos environment API key |
-| `autoBlockOnBlock` | `boolean` | `true` | `AUTO_BLOCK_ON_DETECT` | Automatically block malicious requests / clients |
-| `mode` | `'sync' \| 'async'` | `'sync'` | `ARGOS_MODE` | Inspection timing |
-| `includeHeaders` | `boolean` | `true` | — | Inspect incoming request headers |
-| `includeBody` | `boolean` | `true` | — | Inspect incoming request body |
-| `excludePaths` | `string[]` | `[]` | — | Paths that bypass Argos inspection |
-| `checkBlocklist` | `boolean` | `true` | — | Enable active blocklist checks |
-
----
-
-# 🎯 What This Demo Proves
-
-The goal of this repository is simple:
-
-```text
-Same application
-Same request
-Same vulnerable code
-        +
-Argos enabled
-        =
-Attack blocked before vulnerable code executes
-```
-
-The vulnerable mode shows the application behavior without protection.
-
-The protected mode shows how Argos can inspect and block malicious requests at runtime from inside the application layer.
-
----
-
-## Argos SecOps
-
-Runtime security for modern APIs and web applications.
-
-https://argossecops.com
+Private demonstration repository. Not for redistribution.
