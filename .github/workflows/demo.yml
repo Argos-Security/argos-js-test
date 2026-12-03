@@ -15,13 +15,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
-      - name: Install
-        run: npm ci
-      - name: Typecheck
+
+      # Dev dependencies are required: `npm run build` runs `tsc` from the
+      # `typescript` devDependency and the demo boots the app through `tsx`.
+      # `npm ci` already installs them; `--include=dev` makes that explicit so
+      # an `omit=dev` setting can never silently strip the toolchain again.
+      - name: Install dependencies (incl. dev)
+        run: npm ci --include=dev
+
+      - name: Build
         run: npm run build
-      - name: Run demo (8 assertions)
-        run: npm run demo
+
+      - name: Run demo
+        run: bash scripts/demo.sh
