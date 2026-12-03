@@ -11,7 +11,7 @@ It is intentionally vulnerable. **Local demo only. Do not deploy it.**
 
 ## Reproducible one-command demo
 
-Requirements: Node.js 22+, npm. No Argos account, API key or network access is
+Requirements: Node.js 22 or newer, npm. CI runs Node 26. No Argos account, API key or network access is
 needed for the default demo.
 
 ```bash
